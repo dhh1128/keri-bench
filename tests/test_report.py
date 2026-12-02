@@ -456,6 +456,35 @@ def test_an_untested_component_version_is_warned(tmp_path):
         "contract-tested against (it was tested against no version of it)."]
 
 
+def test_an_unexpected_exit_marks_the_run_degraded_and_names_it(tmp_path):
+    exit_attrs = {"process": "witness_pool.w0", "pid": 4242, "code": -11,
+                  "at": "2026-11-03T05:07:20.123456+00:00"}
+    events = window() + simple("c1", 100, 1000) + [ev("process_exited", 5000, attrs=exit_attrs)]
+    got = derive(write_run(tmp_path, events))
+    assert got["degraded"] is True and got["refused"] is False
+    assert got["unexpected_exits"] == [{**exit_attrs, "t": 5000}]
+    assert got["warnings"] == [
+        "The run is degraded. The witness_pool.w0 process (pid 4242) exited with code -11 at "
+        "2026-11-03T05:07:20.123456+00:00 (harness t 5000 ns), and the harness did not stop it, "
+        "so everything measured after that moment ran on a stack without it."]
+    markdown = report.render_markdown(got)
+    assert "This run is degraded. The witness_pool.w0 process (pid 4242)" in markdown
+
+
+def test_a_run_with_no_unexpected_exit_carries_no_degraded_mark(tmp_path):
+    got = derive(write_run(tmp_path, window() + simple("c1", 100, 1000)))
+    assert "degraded" not in got and "unexpected_exits" not in got
+    assert "degraded" not in report.render_markdown(got)
+
+
+def test_an_exit_record_with_missing_attributes_is_still_named(tmp_path):
+    events = window() + simple("c1", 100, 1000) + [ev("process_exited", 7000)]
+    got = derive(write_run(tmp_path, events))
+    assert got["degraded"] is True
+    assert got["warnings"][-1].startswith("The run is degraded. The ? process (pid ?) exited "
+                                          "with code ? at ? (harness t 7000 ns)")
+
+
 # --- writing and rendering ---------------------------------------------------------------------
 
 def test_write_report_writes_json_and_markdown_beside_the_inputs(tmp_path):
@@ -481,10 +510,10 @@ def test_the_markdown_quotes_every_pair_and_carries_the_key_numbers(tmp_path):
     text = report.render_markdown(got)
     for pair in PAIRS:
         assert f"“{pair.utah}”" in text
-    for needle in ("requested->verified", "p99.9", "1500 ns", "fake.verifier", "unobserved",
-                   "200000.0", "crash on issuer", "time to ready: 200 ns",
-                   "time to first success: not seen", "ended: not before the window closed",
-                   "lost: 2", "issuer: p50 200000 ns, p99 800000 ns", "harness CPU: 1.5 s",
+    for needle in ("requested->verified", "p99.9", "1.50 µs", "fake.verifier", "unobserved",
+                   "| 200000 |", "crash on issuer", "time to ready: 200 ns",
+                   "time to first success: not seen", "ended not before the window closed",
+                   "lost: 2", "issuer: p50 200 µs, p99 800 µs", "harness CPU: 1.5 s",
                    "never contract-tested", "not measured", "lower bound",
                    "No adapter in this run observes", "Driver check passed",
                    "The signer census is not measured"):
@@ -514,7 +543,7 @@ def test_a_non_crash_fault_renders_without_recovery_times(tmp_path):
         ev("fault_started", 2000, attrs={"kind": "duplicate", "target": "holder"}),
         ev("fault_ended", 3000, attrs={"kind": "duplicate", "target": "holder"})]
     text = report.render_markdown(derive(write_run(tmp_path, events)))
-    assert "### duplicate on holder" in text and "ended: 3000 ns" in text
+    assert "### duplicate on holder" in text and "ended 3.00 µs into the run" in text
     assert "time to ready" not in text
 
 
@@ -832,7 +861,7 @@ def test_the_batch_golden_has_one_anchor_line_for_three_credentials():
 
 def test_the_golden_markdown_carries_the_hand_computed_numbers():
     singles = report.render_markdown(frozen(GOLDEN / "v1" / "singles"))
-    assert "- p90: 8003 ns (lower bound)" in singles and "- p50: 1500 ns\n" in singles
+    assert "- p90: 8.00 µs (lower bound)" in singles and "- p50: 1.50 µs\n" in singles
     assert "| registry_updated->anchored | 3 | 0 | 0 | 114 ns | 228 ns |" in singles
     batch = report.render_markdown(frozen(GOLDEN / "v1" / "batch"))
     assert "- time to ready: 500 ns" in batch and "- time to first success: 490 ns" in batch
@@ -871,6 +900,10 @@ def test_a_failed_or_foreign_calibration_is_named(tmp_path):
     got = _with_calibration(tmp_path, good)
     assert not [w for w in got["warnings"] if "calibration" in w]
     assert "passed" in report.render_markdown(got)
+    got = _with_calibration(tmp_path, {**good, "gate": "bounds"})
+    assert [w for w in got["warnings"] if "only the bounds gate" in w]
+    got = _with_calibration(tmp_path, {**good, "gate": "strict"})
+    assert not [w for w in got["warnings"] if "calibration" in w]
 
 
 def test_failed_stages_are_counted_and_a_failed_fault_refuses_the_run(tmp_path):
@@ -1031,7 +1064,7 @@ def test_the_markdown_carries_the_drift_slopes_and_the_bucket_table(tmp_path):
     fit = json.loads((tmp_path / "report.json").read_text())["drift"]["slopes"]["p50"]
     assert f"| p50 | per 10 credentials | {round(fit['store_credentials']['slope_ns'])} ns" \
         in text
-    assert f"| 3 | 3.0 | 3000 | 2 | 0 | {hdr(50 * MS)} ns | {hdr(70 * MS)} ns |" in text
+    assert "| 3 | 3.0 | 3000 | 2 | 0 | 50.0 ms | 70.1 ms |" in text  # HDR 50003967, 70057983 ns
     soak_run(tmp_path, [10, 20, 30, 40])
     report.write_report(tmp_path, generator_commit="gc")
     assert "not measured: A slope's confidence interval needs at least three points" in \
@@ -1277,3 +1310,76 @@ def test_a_profile_or_count_that_cannot_be_refuses_the_run(tmp_path, change):
     ops = [["sign", 0, 0, 10 * MS_], ["sign", 0, 1, 10 * MS_ + 1]]
     report = census_run(tmp_path, [signer(ops, **change)])
     assert report["refused"] is True
+
+
+@pytest.mark.parametrize("ns, shown", [
+    (None, "not seen"), (0, "0 ns"), (999, "999 ns"), (-999, "-999 ns"), (1_000, "1.00 µs"),
+    (12_345, "12.3 µs"), (999_999, "1000 µs"), (1_000_000, "1.00 ms"), (106_364_927, "106 ms"),
+    (-2_000_000, "-2.00 ms"), (984_612_863, "985 ms"), (3_042_967_551, "3.04 s"),
+    (1_502_000_000_000, "1502 s"),
+])
+def test_a_duration_is_shown_in_the_unit_a_person_reads(ns, shown):
+    """this.i 6d0jwr9z: three significant figures, never an exponent; report.json keeps the ns."""
+    assert report._ns(ns) == shown
+
+
+@pytest.mark.parametrize("per_s, shown", [(0.6, "0.600"), (2.8, "2.80"), (15.0, "15.0"),
+                                          (200000.0, "200000"), (0.0012, "0.00120"),
+                                          (0.014, "0.0140"), (0.010, "0.0100"), (0.0, "0.00"),
+                                          (0.9999, "1.00"), (-0.0012, "-0.00120")])
+def test_a_rate_is_shown_to_three_figures(per_s, shown):
+    assert report._rate(per_s) == shown
+
+
+def test_the_summary_names_the_measured_interval_and_when_the_first_success_came(tmp_path):
+    """The hostile pass on #6: an interval need not start at requested, and first success is
+    measured from when the crashed process was ready again, not from the kill."""
+    events = (window() + simple("c1", 100, 1000)
+              + [ev("fault_started", 2000, attrs={"kind": "crash", "target": "issuer"}),
+                 ev("process_killed", 2100, attrs={"process": "issuer"}),
+                 ev("process_ready", 2300, attrs={"process": "issuer"}),
+                 ev("fault_ended", 2400, attrs={"kind": "crash", "target": "issuer"})])
+    got = derive(write_run(tmp_path, events))
+    text = report.render_markdown(got)
+    assert "From request to `verified`" in text
+    assert "it was ready again 200 ns after it began, and the next credential succeeded" in text
+    assert "after that." in text
+    got["measure"] = "proof_generated->verified"
+    got["intervals"]["proof_generated->verified"] = got["intervals"]["requested->verified"]
+    assert "From `proof_generated` to `verified`" in report.render_markdown(got)
+
+
+@pytest.mark.parametrize("n, shown", [(2, "2nd"), (3, "3rd"), (11, "11th"), (21, "21st"),
+                                      (101, "101st"), (112, "112th"), (104, "104th")])
+def test_an_ordinal_reads_as_english(n, shown):
+    assert report._ordinal(n) == shown
+
+
+def sampled(fates: dict, every):
+    got = frozen(GOLDEN / "v1" / "singles")
+    got["run"]["lifecycle"] = {"full_every": every}
+    got["reconciliation"]["credentials"] = {c: {"fate": f} for c, f in fates.items()}
+    return report.render_markdown(got)
+
+
+def test_a_sampled_run_says_which_of_its_lost_credentials_were_never_sampled():
+    """The hostile pass on #8: 9,901 of 10,001 credentials read as lost when only every 101st
+    went past issuance, and a sampled credential's real loss must not hide among them."""
+    assert "taken past issuance" not in report.render_markdown(frozen(GOLDEN / "v1" / "singles"))
+    text = sampled({"c000000": "done", "c000001": "lost", "c000002": "done"}, 2)
+    assert ("Only every 2nd credential was taken past issuance in this run, so 1 of the "
+            "credentials counted as lost were never shown to the verifier, and reconciliation "
+            "counts them lost whether or not their issuance succeeded (the Warnings section lists "
+            "any stage that failed); none of those taken through the whole lifecycle was lost."
+            ) in text
+    text = sampled({"c000000": "done", "c000001": "lost", "c000002": "lost"}, 2)
+    assert "the other 1 were taken through the whole lifecycle and lost." in text
+    text = sampled({"preseed-7": "lost"}, 2)
+    assert "so some of the credentials counted as lost were never shown" in text
+    text = sampled({"c" + "1" * 5000: "lost"}, 2)  # the hostile pass on #8: int() would raise
+    assert "so some of the credentials counted as lost were never shown" in text
+
+
+@pytest.mark.parametrize("every", [1, "2", 2.5, True, None])
+def test_a_sample_that_is_not_a_whole_number_above_one_is_not_described(every):
+    assert "taken past issuance" not in sampled({"c000001": "lost"}, every)

@@ -1,6 +1,6 @@
 # keri-bench test plan
 
-Status: approved by Daniel on 2026-10-15 (Q-WVN0), on the condition that the testability and maintainability reviews were dispositioned and applied first. They were: see `reviews/2026-10-15-test-plan/review-panel-test-plan.md`. The plan expands the KERI-006 interview (`bakobo/utah-keri-adoption`, `design/bench-design/interview.md`), and the intentions it rests on are in `this.i`.
+Status: approved by Daniel on 2026-10-15 (Q-WVN0), on the condition that the testability and maintainability reviews were dispositioned and applied first. They were. The review run is kept in Bakobo's private review archive, `bakobo/reviews` under `keri-bench/2026-10-15-test-plan`, since keri-bench went public (`dev/standards/reviews.md`). The plan expands the KERI-006 interview (`bakobo/utah-keri-adoption`, `design/bench-design/interview.md`), and the intentions it rests on are in `this.i`.
 
 The plan has two parts. Part A, the measurement plan, is what Utah asked for. Part B covers how the harness's own code is tested, including how we know the harness measures correctly.
 
@@ -76,9 +76,9 @@ For each stack, the harness publishes a matrix covering every milestone: the obs
 
 | Area | Scenarios |
 |---|---|
-| Throughput | `issue-steady` and `bulk-steady` at 1 home and N homes, with offered load stepped to saturation |
+| Throughput | `issue-steady` and `bulk-steady` at 1 issuer and N issuers, with offered load stepped to saturation |
 | Persistence | `soak` and `soak-preseeded` (see Soak) |
-| Concurrency | `issue-steady` with K concurrent clients per home, and N homes |
+| Concurrency | `issue-steady` with K concurrent clients per issuer, and N issuers |
 | Restart recovery | `fault-crash-issuer`, `fault-crash-witness`, `fault-crash-state-distribution`, `fault-crash-holder` |
 | Witnessing | `witness-sweep` (witness count, toad), `fault-partition-witness` |
 | TEL replay | `sync-cold`, `fault-crash-state-distribution`, `fault-duplicate-state-batch` |
@@ -117,11 +117,11 @@ Hashing and Merkle census rows read `not measured` until batch commitment exists
 
 ### Knobs
 
-Each role adapter declares a versioned schema of its policy knobs. Examples are the distribution window, witness count and toad, the gap grace, the verifier's freshness bound and poll interval, and the number of homes. A scenario must give every declared knob a value, or `n/a` where the adapter declares that knob not applicable. Anything else is refused (`this.i` 4q4540c4). The resolved knob set and every schema version go into provenance.
+Each role adapter declares a versioned schema of its policy knobs. Examples are the distribution window, witness count and toad, the gap grace, the verifier's freshness bound and poll interval, and the number of issuers. A scenario must give every declared knob a value, or `n/a` where the adapter declares that knob not applicable. Anything else is refused (`this.i` 4q4540c4). The resolved knob set and every schema version go into provenance.
 
 ### Topologies
 
-- **imbu stack.** The imbu issuer uses async operations, so `accepted`, `anchored` and `witnessed` come as `reported` timestamps with a measured offset. The witness pool is three keripy witnesses at toad 2. State distribution is the Bakobo Registrar plus the heti Observer, with imbu's publisher wired. The holder is heti and the verifier is heti, plus a keripy verifier where one exists. It runs at 1 home and at N homes.
+- **imbu stack.** The imbu issuer uses async operations, so `accepted`, `anchored` and `witnessed` come as `reported` timestamps with a measured offset. The witness pool is three keripy witnesses at toad 2. State distribution is the Bakobo Registrar plus the heti Observer, with imbu's publisher wired. The holder is heti and the verifier is heti, plus a keripy verifier where one exists. It runs at 1 issuer and at N issuers.
 - **KERIA stack.** KERIA is driven through signifypy, with the same witnesses and verifier. The report states that client signing is inside KERIA's numbers.
 
 ### Outputs
@@ -138,11 +138,13 @@ The report generator accepts every timeline schema it has ever emitted.
 Development is strict TDD, with 100% branch coverage of new code, run by `uv run pytest`. Unit tests need no KERI stack.
 
 1. **Calibration (end-to-end).** A synthetic stack provides one fake adapter per role, each with a seeded, known delay distribution and a known throughput cap for every milestone transition. A full run (driver, proxy, adapters, timeline, report) against this stack must:
-   - recover each injected interval's p50 and p99 within the larger of 5% or the observation resolution;
+   - recover each injected interval's p50 and p99 within the largest of 5%, the observation resolution and 5 ms, the floor being the cost of one observation's round trip on a busy host (`this.i` 93uwk6r3);
    - report the saturation point within ±10%;
    - show an injected stall in the tail.
 
-   This runs in CI on every change, and its measured error budget is printed in each real run's provenance. It is the test that the harness measures correctly.
+   Those three bars are the strict gate. Each of them can be moved by a busy host, because every harness-observed interval also counts the round trip to the role, so on a shared CI runner they fail about one run in ten without any change to the harness. The calibration therefore also has a bounds gate, which checks only what load cannot move: every injected transition is measured for every credential; each measured interval, widened by its resolution and offset bounds, is at least what had elapsed inside the role when it began the effect ending the transition; each offset to a skewed stack clock agrees with the realtime offset less the injected skew, within the offsets' bounds; the stall's credential reaches the stall's length; and the saturation detector fires, at no more than the cap plus 10%.
+
+   CI runs the calibration live on every change at the bounds gate, and replays a calibration recorded on the bench host (`tests/golden/calibration/`) at the strict gate, rebuilding its reports with the code under test, so nothing in CI depends on timing. The bench host runs it live at the strict gate before every run of record, and its measured error budget is printed in each real run's provenance; a run whose calibration passed only the bounds gate says so in its warnings. It is the test that the harness measures correctly (`this.i` 0hykugwr).
 2. **Timeline to report.** The golden timelines are small and hand-computed, with their expected values derived inside the test file, not produced by the code under test. One timeline has a 3-credential batch. Golden timelines are kept for every past `timeline_schema`, and each must still produce its recorded report.
 3. **Statistics.** The named percentile definition is tested at bucket boundaries. A synthetic stall of duration D adds exactly the expected number of samples at D or above. The saturation detector is tested on fixed throughput curves just above and just below ε and k.
 4. **Clocks and methods.** An interval across clock domains with no measured offset yields "not measured". A `polled` interval is never reported finer than its resolution. A `reported` timestamp without its domain is refused.

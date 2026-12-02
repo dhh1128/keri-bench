@@ -31,13 +31,15 @@ from ..procs import free_port
 from ..vocabulary import Role
 
 VERSION = "2"
-HETI = "3a8b1ccb17e1c29b79aafb191cb16cde35e2727b"
-IMBU = "7ff15e6ada507c462a740633d5f16c92cc34470d"
-WITNESS = "b12a25e293e46b8a0febe180ca19f38cdbeeec3e"
+HETI = "093acb35de0a1a8c2b99296645274cd8c0e9b06f"
+IMBU = "7b544acee1a91b182ea671c3432155529483fc6a"
+WITNESS = "9c8e673036cccb21f90f13d807b2969d0d440d42"
 """The bakobo/witness commit the Registrar runs from: main with the Registrar that takes a
 publication without the issuer KEL (witness @23vjzsf0), which imbu sends since 670a3d8 (this.i
-5k8z0pxe), at b12a25e, whose keripy pin answers a KEL query from a first-seen ordinal (this.i
-0v5zd44x). It pins another keripy than heti does, so it runs in its own uvx environment, as the
+5k8z0pxe), at 6b3f279, which pages a batch larger than the size a subscriber declares, as heti
+70c7d8e's Observer does (this.i 7wvv745c), and at 9c8e673, which maps the production
+witness's stores at WITNESS_LMDB_MAP_SIZE (store-limits-2, this.i 8ujhdv9k); its keripy pin
+answers a KEL query from a first-seen ordinal (0v5zd44x). It pins another keripy than heti does, so it runs in its own uvx environment, as the
 summit runs it."""
 
 REGISTRAR = ("uvx", "--from", f"witness @ git+https://github.com/bakobo/witness@{WITNESS}",
