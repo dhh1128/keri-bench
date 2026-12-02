@@ -16,8 +16,9 @@ fetched, which is the papers' scope: the format's own checks with the network ou
   are each canonicalized and hashed, then the Ed25519 signature checked, after the proof's type,
   cryptosuite and purpose, the validity window and an allowlisted verification method. arf-interop
   mints these and does not verify them, so this is the core of what a Data Integrity verifier
-  would have to do; it resolves no DID document and checks no status. eddsa-rdfc-2022 cannot derive a subset, so the 5-attribute row is the holder's re-signed
-  subset, as in the papers, whose signature is then the holder's and not the issuer's.
+  would have to do; it resolves no DID document and checks no status. eddsa-rdfc-2022 cannot derive a subset, so the 5-attribute row is a
+  re-signed subset, as in the papers. Here it is signed by a fresh key under the same allowlisted
+  verification method, which costs the verifier what any other signer's key would.
 - mdoc: mdoc-interop's mdoc-verify CLI on a DeviceResponse of one document disclosing 5 of 20
   elements under an IACA and a document signer minted here, without device authentication. Timed
   two ways: a process per verification, which is how the CLI is deployed and includes the JVM's

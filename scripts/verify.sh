@@ -50,6 +50,12 @@ if [ ! -f "$work/calibration/calibration.json" ]; then
 fi
 rate=$(uv run --project "$repo" python -c "import sys, tomllib; \
 print(tomllib.load(open(sys.argv[1], 'rb'))['load']['rates'][0])" "$scenario")
+# The run directory is found below by search, so an earlier run left in it would be collected in
+# place of this one.
+if [ -e "$work/verify-stages-1home" ]; then
+    echo "$work/verify-stages-1home already holds a run; remove it or give another work directory" >&2
+    exit 2
+fi
 uv run --project "$repo" keri-bench run "$scenario" --out "$work/verify-stages-1home" \
     --rate "$rate" --calibration "$work/calibration/calibration.json"
 run=$(find "$work/verify-stages-1home" -name timeline.jsonl -printf '%h\n' | head -1)
